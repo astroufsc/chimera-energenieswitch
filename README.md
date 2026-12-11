@@ -28,9 +28,14 @@ instruments:
       device: 192.168.1.10
       output: 1
       password: "yourpassword"
+      switch_timeout: 10   # seconds to wait for the device to answer (default 10)
 ```
 
-`EnergenieFan` exposes the same output as a fan (start/stop):
+A device that does not answer within `switch_timeout`, or answers without
+socket states (usually a wrong password), raises a `ChimeraException`.
+
+`EnergenieFan` exposes the same output as a fan (start/stop). It resolves as
+`/Fan/0`, the default `--fan` of `chimera-dome` and `chimera-tel`:
 
 ```yaml
 instruments:

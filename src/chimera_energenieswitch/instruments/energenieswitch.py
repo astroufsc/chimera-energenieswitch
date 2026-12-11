@@ -6,39 +6,48 @@ import ast
 
 import requests
 from chimera.core.chimeraobject import ChimeraObject
+from chimera.core.exceptions import ChimeraException
+from chimera.core.lock import lock
 from chimera.interfaces.switch import Switch
+
+# seconds to wait for the device when switch_timeout is not set
+DEFAULT_TIMEOUT = 10
 
 
 class EnergenieSwitch(ChimeraObject, Switch):
     __config__ = {
         "device": "127.0.0.1",
         "output": 1,  # which output to switch on/off
-        "switch_timeout": None,  # max seconds to wait for a state change
+        "switch_timeout": None,  # max seconds to wait for the device to answer
         "password": "",
     }
 
-    def __init__(self):
-        super().__init__()
-        self.states = None
+    def _post(self, path, data):
+        """POST to the device and return the socket states its page reports."""
+        timeout = self["switch_timeout"] or DEFAULT_TIMEOUT
+        try:
+            r = requests.post(
+                f"http://{self['device']}{path}", data=data, timeout=timeout
+            )
+        except requests.RequestException as e:
+            raise ChimeraException(f"EnerGenie at {self['device']}: {e}") from e
+        try:
+            return ast.literal_eval(r.text.split("sockstates = ")[1].split(";")[0])
+        except (IndexError, ValueError, SyntaxError) as e:
+            raise ChimeraException(
+                f"EnerGenie at {self['device']} sent no socket states (wrong password?)"
+            ) from e
 
     def _get_state(self):
-        self.states = None
-        r = requests.post(
-            f"http://{self['device']}/login.html",
-            data={"pw": self["password"]},
-        )
-        self.states = ast.literal_eval(r.text.split("sockstates = ")[1].split(";")[0])
-        return True
+        return self._post("/login.html", {"pw": self["password"]})
 
     def _set_state(self, state):
-        self.states = None
-        r = requests.post(
-            f"http://{self['device']}/",
-            data={"pw": self["password"], f"cte{self['output']}": f"{int(state)}"},
+        states = self._post(
+            "/", {"pw": self["password"], f"cte{self['output']}": f"{int(state)}"}
         )
-        self.states = ast.literal_eval(r.text.split("sockstates = ")[1].split(";")[0])
-        return bool(self.states[self["output"] - 1]) == state
+        return bool(states[self["output"] - 1]) == state
 
+    @lock
     def switch_on(self):
         if self.is_switched_on():
             return True
@@ -47,6 +56,7 @@ class EnergenieSwitch(ChimeraObject, Switch):
             return True
         return False
 
+    @lock
     def switch_off(self):
         if not self.is_switched_on():
             return True
@@ -56,7 +66,4 @@ class EnergenieSwitch(ChimeraObject, Switch):
         return False
 
     def is_switched_on(self):
-        self._get_state()
-        if self.states is not None:
-            return bool(self.states[self["output"] - 1])
-        return False
+        return bool(self._get_state()[self["output"] - 1])
